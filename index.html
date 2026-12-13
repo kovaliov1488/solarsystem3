@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Полёт по Солнечной системе</title>
+<meta name="claude:search" content="Интерактивная 3D-модель Солнечной системы: Солнце и восемь планет на орбитах. Можно вращать камеру, приближаться, нажимать на планету или её название и лететь к ней. У каждой планеты есть карточка с диаметром, расстоянием до Солнца, длиной суток и года, температурой и интересным фактом. Есть пауза и ползунок скорости времени. Похоже на планетарий или симулятор космоса.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;700&family=Unbounded:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: полноэкранный 3D-вид; название сверху слева, карточка планеты справа (на телефоне снизу), док с планетами и управлением внизу. */
+:root {
+  --bg: #04060d;
+  --ink: #eaf0ff;
+  --muted: #94a2c2;
+  --line: rgba(148, 178, 255, 0.22);
+  --panel: rgba(8, 12, 24, 0.84);
+  --sun: #ffc15a;
+  --cool: #6ab7ff;
+  --font-display: "Unbounded", "Arial Black", system-ui, sans-serif;
+  --font-body: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.55;
+}
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.lbl {
+  position: absolute; left: 0; top: 0; pointer-events: auto;
+  font-family: var(--font-mono); font-size: 12px; color: var(--ink);
+  background: rgba(8, 12, 24, 0.6); border: 1px solid var(--line);
+  padding: 3px 8px; cursor: pointer; white-space: nowrap; will-change: transform;
+}
+.lbl:hover, .lbl.on { border-color: var(--sun); color: var(--sun); }
+
+.top {
+  position: fixed; z-index: 3;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+.top h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(1.1rem, 3.4vw, 1.7rem); line-height: 1.15; margin: 0; text-wrap: balance; }
+.top p { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sun); margin: 0 0 6px; }
+
+#panel {
+  position: fixed; z-index: 3;
+  top: calc(env(safe-area-inset-top, 0px) + 84px);
+  right: max(16px, env(safe-area-inset-right, 0px));
+  width: min(360px, calc(100% - 32px));
+  max-height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 84px - 150px);
+  overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line);
+  padding: 20px 20px 18px;
+  backdrop-filter: blur(8px);
+}
+#panel .kind { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sun); margin: 0 0 6px; }
+#panel h2 { font-family: var(--font-display); font-weight: 500; font-size: 1.45rem; margin: 0 0 10px; }
+#panel p { margin: 0 0 12px; }
+#panel dl { margin: 0 0 14px; display: grid; gap: 0; }
+#panel .row { display: flex; gap: 12px; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); min-width: 0; }
+#panel dt { color: var(--muted); flex: 0 0 auto; }
+#panel dd { margin: 0; text-align: right; min-width: 0; font-variant-numeric: tabular-nums; }
+#panel .fact { border-left: 2px solid var(--sun); padding-left: 12px; margin: 0; color: var(--ink); }
+#panel .fact b { color: var(--sun); font-weight: 500; }
+#panel .hint { color: var(--muted); font-size: 13.5px; }
+#panel ul { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+
+.dock {
+  position: fixed; z-index: 3;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  display: grid; gap: 8px; min-width: 0;
+}
+.ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.ctl button, .chip {
+  font-family: var(--font-mono); font-size: 12px; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line);
+  padding: 8px 12px; cursor: pointer;
+}
+.ctl button:hover, .chip:hover { border-color: var(--sun); }
+.ctl label { display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); padding: 6px 12px; }
+.ctl input[type="range"] { width: 110px; accent-color: #ffc15a; }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.chip { flex: 0 0 auto; }
+.chip.on { border-color: var(--sun); color: var(--sun); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--cool); outline-offset: 2px; }
+
+@media (max-width: 700px) {
+  #panel {
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
+    right: max(16px, env(safe-area-inset-right, 0px));
+    left: max(16px, env(safe-area-inset-left, 0px));
+    width: auto;
+    max-height: 38%;
+    padding: 16px;
+  }
+  #panel h2 { font-size: 1.2rem; }
+  .ctl input[type="range"] { width: 80px; }
+}
+</style>
+</head>
+<body>
+
+<canvas id="gl" aria-label="3D-модель Солнечной системы"></canvas>
+<div id="labels"></div>
+
+<header class="top">
+  <p>Модель в сжатом масштабе<span id="loadmsg"></span></p>
+  <h1>Полёт по Солнечной системе</h1>
+</header>
+
+<aside id="panel" aria-live="polite"></aside>
+
+<nav class="dock" aria-label="Навигация по планетам">
+  <div class="ctl">
+    <button type="button" id="btnOverview">Весь обзор</button>
+    <button type="button" id="btnPause">Пауза</button>
+    <label for="speed">Скорость <input type="range" id="speed" min="0" max="5" step="0.1" value="1"></label>
+  </div>
+  <div class="chips" id="chips"></div>
+</nav>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  /* r: радиус в модели, a: радиус орбиты в модели (расстояния сжаты), tilt: наклон оси в градусах */
+  var BODIES = [
+    { id: 'sun', name: 'Солнце', kind: 'Звезда', r: 6, a: 0, year: 0, tilt: 7, spin: 0.05, view: 1,
+      desc: 'Центр системы. На Солнце приходится почти вся масса системы, и именно его гравитация удерживает планеты на орбитах.',
+      rows: [['Тип', 'Жёлтый карлик'], ['Диаметр', '1 392 700 км'], ['Масса', '99,86% массы системы'], ['Температура поверхности', '≈ 5 500 °C'], ['Температура ядра', '≈ 15 млн °C'], ['Возраст', '≈ 4,6 млрд лет']],
+      fact: 'Свет от Солнца идёт до Земли около 8 минут 20 секунд, а каждую секунду Солнце превращает в энергию несколько миллионов тонн вещества.' },
+    { id: 'mercury', name: 'Меркурий', kind: 'Планета земной группы', r: 0.8, a: 12, year: 88, tilt: 0, spin: 0.2, view: 1,
+      desc: 'Самая маленькая и самая близкая к Солнцу планета. Атмосферы почти нет, поэтому днём здесь жарко, а ночью очень холодно.',
+      rows: [['Диаметр', '4 879 км'], ['От Солнца', '57,9 млн км (0,39 а.е.)'], ['Сутки (оборот)', '58,6 земных суток'], ['Год', '88 земных суток'], ['Спутники', 'нет'], ['Температура', 'от −180 до +430 °C']],
+      fact: 'Солнечный день на Меркурии длится 176 земных суток, то есть дольше двух его годов.' },
+    { id: 'venus', name: 'Венера', kind: 'Планета земной группы', r: 1.25, a: 17, year: 225, tilt: 3, spin: -0.1, view: 1,
+      desc: 'Размером почти с Землю, но закрыта плотными облаками и горячее Меркурия из-за сильного парникового эффекта.',
+      rows: [['Диаметр', '12 104 км'], ['От Солнца', '108,2 млн км (0,72 а.е.)'], ['Сутки (оборот)', '243 земных суток, обратное вращение'], ['Год', '225 земных суток'], ['Спутники', 'нет'], ['Температура', '≈ +465 °C']],
+      fact: 'Сутки на Венере длиннее года, а Солнце там встаёт на западе. Давление у поверхности примерно в 90 раз выше земного.' },
+    { id: 'earth', name: 'Земля', kind: 'Планета земной группы', r: 1.35, a: 23, year: 365, tilt: 23.4, spin: 1.2, view: 1,
+      desc: 'Наш дом и единственная известная планета с жизнью. Здесь есть жидкая вода, плотная атмосфера и магнитное поле.',
+      rows: [['Диаметр', '12 742 км'], ['От Солнца', '149,6 млн км (1 а.е.)'], ['Сутки', '24 часа'], ['Год', '365,25 суток'], ['Спутники', '1 (Луна)'], ['Температура', 'в среднем +15 °C']],
+      fact: 'Около 71% поверхности Земли занимает океан, поэтому из космоса она выглядит голубой.' },
+    { id: 'mars', name: 'Марс', kind: 'Планета земной группы', r: 0.95, a: 29, year: 687, tilt: 25.2, spin: 1.1, view: 1,
+      desc: 'Холодная пустынная планета с тонкой атмосферой. Красный цвет ей дают оксиды железа в грунте.',
+      rows: [['Диаметр', '6 779 км'], ['От Солнца', '227,9 млн км (1,52 а.е.)'], ['Сутки', '24 ч 37 мин'], ['Год', '687 земных суток'], ['Спутники', '2 (Фобос и Деймос)'], ['Температура', 'в среднем −63 °C']],
+      fact: 'На Марсе находится гора Олимп высотой около 22 км, это самая высокая гора в Солнечной системе.' },
+    { id: 'jupiter', name: 'Юпитер', kind: 'Газовый гигант', r: 4.2, a: 45, year: 4333, tilt: 3.1, spin: 2.4, view: 1.15,
+      desc: 'Самая большая планета системы. Это шар из водорода и гелия без твёрдой поверхности, опоясанный полосами облаков.',
+      rows: [['Диаметр', '139 820 км'], ['От Солнца', '778,5 млн км (5,2 а.е.)'], ['Сутки', '≈ 9 ч 56 мин'], ['Год', '≈ 11,9 земных лет'], ['Спутники', 'более 90'], ['Температура облаков', '≈ −110 °C']],
+      fact: 'Большое красное пятно, огромный шторм размером примерно с Землю, наблюдают уже более 150 лет.' },
+    { id: 'saturn', name: 'Сатурн', kind: 'Газовый гигант', r: 3.6, a: 62, year: 10759, tilt: 26.7, spin: 2.2, view: 1.6,
+      desc: 'Известен ярким кольцевым диском из льда и камней. Кольца в поперечнике огромны, но очень тонкие.',
+      rows: [['Диаметр', '116 460 км'], ['От Солнца', '1,43 млрд км (9,6 а.е.)'], ['Сутки', '≈ 10 ч 33 мин'], ['Год', '≈ 29,4 земных лет'], ['Спутники', 'более 270'], ['Температура облаков', '≈ −140 °C']],
+      fact: 'Средняя плотность Сатурна меньше плотности воды, и теоретически он бы плавал в достаточно большом океане.' },
+    { id: 'uranus', name: 'Уран', kind: 'Ледяной гигант', r: 2.3, a: 77, year: 30687, tilt: 97.8, spin: -1.4, view: 1.2,
+      desc: 'Бирюзовая планета из воды, аммиака и метана под атмосферой из водорода и гелия. Метан придаёт ей цвет.',
+      rows: [['Диаметр', '50 724 км'], ['От Солнца', '2,87 млрд км (19,2 а.е.)'], ['Сутки', '≈ 17 ч 14 мин, обратное вращение'], ['Год', '≈ 84 земных года'], ['Спутники', '28'], ['Температура', '≈ −195 °C']],
+      fact: 'Ось Урана наклонена почти на 98°, поэтому он вращается как будто «лёжа на боку». Его открыл Уильям Гершель в 1781 году.' },
+    { id: 'neptune', name: 'Нептун', kind: 'Ледяной гигант', r: 2.2, a: 90, year: 60190, tilt: 28.3, spin: 1.3, view: 1.2,
+      desc: 'Самая далёкая планета Солнечной системы. Тёмная, холодная и штормовая.',
+      rows: [['Диаметр', '49 244 км'], ['От Солнца', '4,5 млрд км (30,1 а.е.)'], ['Сутки', '≈ 16 ч 6 мин'], ['Год', '≈ 165 земных лет'], ['Спутники', '16'], ['Температура', '≈ −200 °C']],
+      fact: 'Нептун обнаружили в 1846 году сначала расчётами, по возмущениям орбиты Урана, и только потом увидели в телескоп. Ветры на нём достигают около 2000 км/ч.' },
+    { id: 'oleg', ufo: true, name: 'Подкидышь Олег', kind: 'Неопознанный летающий объект', r: 0.6, a: 0, year: 0, tilt: 0, spin: 0.6, view: 1.3,
+      desc: 'Тарелка с инопланетянином внутри. В 2017 году неизвестная раса высадила его на Землю в роддоме № 7 и улетела, не оставив записки. Олега усыновила семья Ковалевых, и теперь он живёт на околоземной орбите, как положено приличной тарелке.',
+      rows: [['Тип', 'Тарелка, 1 шт.'], ['Диаметр', 'примерно как два «Жигуля»'], ['Расса', 'неизвестная (в паспорте: «не уточнялась»)'], ['Прописка', 'семья Ковалевых, временно на орбите'], ['Топливо', 'борщ, кефир и немного обиды'], ['Период обращения', 'от ужина до ужина'], ['Экипаж', '1 Олег, остальные не явились']],
+      fact: 'Ковалевы до сих пор уверены, что Олег просто «трудный подросток». Бабушка заметила, что он не ест гречку, и списала это на переходный возраст. Каждый вечер Олег облетает Землю и возвращается к 22:00, иначе мама звонит на межпланетный номер и спрашивает, почему он не надел шапку.' }
+  ];
+
+  var panel = document.getElementById('panel');
+  var chipsEl = document.getElementById('chips');
+  var chipBtns = {};
+  var fly3d = null, overview3d = null, prioritize = null;
+
+  function showIntro() {
+    panel.innerHTML =
+      '<p class="kind">Добро пожаловать</p>' +
+      '<h2>Солнечная система</h2>' +
+      '<p>Одна звезда и восемь планет. Нажмите на название планеты на сцене или в нижней панели, и камера полетит к ней.</p>' +
+      '<ul><li>Тяните мышью или пальцем, чтобы вращать камеру.</li><li>Колесо мыши или щипок меняют приближение.</li><li>Ползунком можно ускорить или остановить время.</li></ul>' +
+      '<p class="hint">Карты поверхности: Solar System Scope (CC BY 4.0, по данным NASA) и NASA (общественное достояние). Размеры планет и расстояния между орбитами сжаты, иначе планеты были бы невидимыми точками. Числа в карточках настоящие и округлены.</p>';
+    panel.scrollTop = 0;
+    setActive(null);
+  }
+
+  function showBody(b) {
+    var rows = b.rows.map(function (r) {
+      return '<div class="row"><dt>' + r[0] + '</dt><dd>' + r[1] + '</dd></div>';
+    }).join('');
+    panel.innerHTML =
+      '<p class="kind">' + b.kind + '</p>' +
+      '<h2>' + b.name + '</h2>' +
+      '<p>' + b.desc + '</p>' +
+      '<dl>' + rows + '</dl>' +
+      '<p class="fact"><b>Интересно:</b> ' + b.fact + '</p>';
+    panel.scrollTop = 0;
+  }
+
+  function setActive(id) {
+    Object.keys(chipBtns).forEach(function (k) { chipBtns[k].classList.toggle('on', k === id); });
+    var lbls = document.querySelectorAll('.lbl');
+    lbls.forEach(function (l) { l.classList.toggle('on', l.getAttribute('data-id') === id); });
+  }
+
+  function select(b) {
+    showBody(b);
+    setActive(b.id);
+    if (prioritize) prioritize(b.id);
+    if (fly3d) fly3d(b);
+  }
+
+  BODIES.forEach(function (b) {
+    var c = document.createElement('button');
+    c.type = 'button'; c.className = 'chip'; c.textContent = b.name;
+    c.addEventListener('click', function () { select(b); });
+    chipsEl.appendChild(c);
+    chipBtns[b.id] = c;
+  });
+
+  document.getElementById('btnOverview').addEventListener('click', function () {
+    showIntro();
+    if (overview3d) overview3d();
+  });
+  showIntro();
+
+  try { init3d(); } catch (e) {
+    document.getElementById('gl').style.display = 'none';
+    document.body.style.overflow = 'auto';
+    panel.insertAdjacentHTML('beforeend', '<p class="hint">3D-сцена не загрузилась. Нужен интернет и браузер с WebGL, но карточки планет работают и без неё.</p>');
+  }
+
+  function init3d() {
+    if (typeof THREE === 'undefined' || !THREE.OrbitControls) throw new Error('no three');
+    var canvas = document.getElementById('gl');
+    var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x04060d);
+    var camera = new THREE.PerspectiveCamera(55, 1, 0.1, 3000);
+    var HOME_POS = new THREE.Vector3(0, 60, 130), HOME_TAR = new THREE.Vector3(0, 0, 0);
+    camera.position.copy(HOME_POS);
+
+    var controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 1.5;
+    controls.maxDistance = 420;
+    controls.zoomSpeed = 0.9;
+
+    scene.add(new THREE.AmbientLight(0x6b7aa6, 0.28));
+    var sunLight = new THREE.PointLight(0xfff0d8, 1.45, 0, 0);
+    scene.add(sunLight);
+
+    /* звёзды */
+    var N = 3500, sp = new Float32Array(N * 3);
+    for (var i = 0; i < N; i++) {
+      var rr = 700 + Math.random() * 700, t = Math.random() * Math.PI * 2, p = Math.acos(2 * Math.random() - 1);
+      sp[i * 3] = rr * Math.sin(p) * Math.cos(t);
+      sp[i * 3 + 1] = rr * Math.sin(p) * Math.sin(t);
+      sp[i * 3 + 2] = rr * Math.cos(p);
+    }
+    var sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 1.3, sizeAttenuation: false, transparent: true, opacity: 0.85 })));
+
+    /* ---------- процедурные текстуры: шум, генераторы планет и очередь задач ---------- */
+    function hash3(ix, iy, iz, s) {
+      var h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(iz, 1274126177) ^ Math.imul(s, 2147483647);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967295;
+    }
+    function noise3(x, y, z, s) {
+      var ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      var fx = x - ix, fy = y - iy, fz = z - iz;
+      fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+      var a = hash3(ix, iy, iz, s), b = hash3(ix + 1, iy, iz, s), c = hash3(ix, iy + 1, iz, s), d = hash3(ix + 1, iy + 1, iz, s);
+      var e = hash3(ix, iy, iz + 1, s), f = hash3(ix + 1, iy, iz + 1, s), g = hash3(ix, iy + 1, iz + 1, s), h = hash3(ix + 1, iy + 1, iz + 1, s);
+      var x1 = a + (b - a) * fx, x2 = c + (d - c) * fx, x3 = e + (f - e) * fx, x4 = g + (h - g) * fx;
+      var y1 = x1 + (x2 - x1) * fy, y2 = x3 + (x4 - x3) * fy;
+      return y1 + (y2 - y1) * fz;
+    }
+    function fbm(x, y, z, oct, s) {
+      var sum = 0, amp = 0.5, f = 1, norm = 0;
+      for (var i = 0; i < oct; i++) { sum += amp * noise3(x * f, y * f, z * f, s + i * 7); norm += amp; f *= 2.02; amp *= 0.5; }
+      return sum / norm;
+    }
+    function sstep(a, b, x) { var t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+    function rgb(hex) { return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]; }
+    function mix(o, c1, c2, t) { o.r = c1[0] + (c2[0] - c1[0]) * t; o.g = c1[1] + (c2[1] - c1[1]) * t; o.b = c1[2] + (c2[2] - c1[2]) * t; }
+    function tint(o, c, t) { if (t <= 0) return; o.r += (c[0] - o.r) * t; o.g += (c[1] - o.g) * t; o.b += (c[2] - o.b) * t; }
+    function shade(o, k) { o.r += k; o.g += k; o.b += k; }
+    function ramp(o, cols, t) {
+      var n = cols.length - 1, p = Math.min(0.9999, Math.max(0, t)) * n, i = Math.floor(p);
+      mix(o, cols[i], cols[i + 1], p - i);
+    }
+
+    var WHITE = rgb(0xf6f9ff);
+    var GEN = {};
+
+    /* Земля: материки, биомы, океан, полярные шапки */
+    var eDeep = rgb(0x06265a), eShallow = rgb(0x1f74b8), eGreenD = rgb(0x2b5a2c), eGreenL = rgb(0x66963f),
+        eSand = rgb(0xcdb27a), eRock = rgb(0x7b6a58), eTundra = rgb(0x8d8c6c);
+    GEN.earth = function (x, y, z, lat, lon, o) {
+      var wx = fbm(x * 1.3 + 4, y * 1.3, z * 1.3, 3, 11) - 0.5;
+      var h = fbm(x * 1.9 + wx * 1.1, y * 1.9 + wx * 0.6, z * 1.9, 6, 7);
+      var alat = Math.abs(lat);
+      if (h > 0.56) {
+        var e = Math.min(1, (h - 0.56) / 0.26);
+        var m = fbm(x * 3 + 9, y * 3, z * 3, 4, 21);
+        mix(o, eGreenD, eGreenL, Math.min(1, m * 1.3));
+        tint(o, eSand, sstep(0.5, 0.36, m) * (1 - sstep(0.9, 1.3, alat)));
+        tint(o, eTundra, sstep(0.95, 1.25, alat));
+        tint(o, eRock, sstep(0.5, 0.85, e) * 0.9);
+        tint(o, WHITE, sstep(0.8, 0.98, e));
+        o.h = 0.35 + e * 0.65; o.rough = 0.92;
+      } else {
+        var d = (0.56 - h) / 0.3;
+        mix(o, eShallow, eDeep, Math.min(1, d * 1.6));
+        o.h = 0.3; o.rough = 0.16;
+      }
+      var ice = sstep(1.12, 1.3, alat + (fbm(x * 6, y * 6, z * 6, 3, 31) - 0.5) * 0.35);
+      if (ice > 0) { tint(o, WHITE, ice); o.h = 0.45; o.rough = 0.16 + 0.5 * ice; }
+    };
+    GEN.clouds = function (x, y, z, lat, lon, o) {
+      var w = fbm(x * 2 + 3, y * 2, z * 2, 3, 41) - 0.5;
+      var c = fbm(x * 3.2 + w * 1.4, y * 5.5 + w, z * 3.2, 6, 43);
+      var band = Math.cos(lat * 6) * 0.06;
+      o.r = o.g = o.b = 255;
+      o.a = sstep(0.52, 0.78, c + band) * 230;
+    };
+
+    /* Марс: ржавая поверхность, тёмные области, шапки, каньон и вулкан */
+    var mR1 = rgb(0xc4703f), mR2 = rgb(0x8a3f26), mDark = rgb(0x4e2a20), mDust = rgb(0xe0a070), mWhite = rgb(0xf4f2ee);
+    GEN.mars = function (x, y, z, lat, lon, o) {
+      var n = fbm(x * 3, y * 3, z * 3, 6, 5), big = fbm(x * 1.3 + 5, y * 1.3, z * 1.3, 4, 17);
+      mix(o, mR2, mR1, Math.min(1, n * 1.25));
+      tint(o, mDark, sstep(0.52, 0.7, big) * 0.8);
+      tint(o, mDust, sstep(0.55, 0.75, fbm(x * 2 + 3, y * 2, z * 2, 3, 23)) * 0.45);
+      o.h = n; o.rough = 0.95;
+      var alat = Math.abs(lat);
+      var cap = sstep(1.28, 1.4, alat + (fbm(x * 5, y * 5, z * 5, 3, 29) - 0.5) * 0.22);
+      tint(o, mWhite, cap); if (cap > 0.5) o.h = 0.6;
+      var dx = lon + 0.9, dy = lat + 0.14 + 0.05 * Math.sin(dx * 6);
+      if (dx > -0.9 && dx < 0.9) {
+        var cw = 0.022 + 0.02 * (1 - Math.abs(dx) / 0.9);
+        var k = sstep(cw, cw * 0.3, Math.abs(dy));
+        tint(o, mDark, k * 0.85); o.h *= (1 - k * 0.6);
+      }
+      var ox = lon + 2.1, oy = lat - 0.33, od = Math.sqrt(ox * ox + oy * oy), ok = sstep(0.12, 0.02, od);
+      tint(o, mDust, ok * 0.5); o.h = o.h * (1 - ok) + 0.95 * ok;
+    };
+
+    /* Меркурий и Луна: серый реголит, кратеры дорисовываются позже */
+    var gA = rgb(0x5f5a55), gB = rgb(0xb4aea6), gDark = rgb(0x3d3a38);
+    GEN.mercury = function (x, y, z, lat, lon, o) {
+      var n = fbm(x * 2.5, y * 2.5, z * 2.5, 6, 2), big = fbm(x * 1.1, y * 1.1, z * 1.1, 3, 8);
+      mix(o, gA, gB, Math.min(1, n * 1.1));
+      tint(o, gDark, sstep(0.55, 0.72, big) * 0.35);
+      o.h = n; o.rough = 1;
+    };
+    var lA = rgb(0x6e6e70), lB = rgb(0xcbcbcb), lMaria = rgb(0x38383c);
+    GEN.moon = function (x, y, z, lat, lon, o) {
+      var n = fbm(x * 3, y * 3, z * 3, 6, 6), big = fbm(x * 1.4 + 2, y * 1.4, z * 1.4, 4, 12);
+      mix(o, lA, lB, Math.min(1, n * 1.15));
+      tint(o, lMaria, sstep(0.52, 0.62, big) * 0.8);
+      o.h = n * (1 - sstep(0.52, 0.62, big) * 0.4); o.rough = 1;
+    };
+
+    /* Венера: плотные закрученные облака */
+    var vA = rgb(0xf7e8b6), vB = rgb(0xd9aa5c), vC = rgb(0xa8743a);
+    GEN.venus = function (x, y, z, lat, lon, o) {
+      var w = fbm(x * 1.4, y * 2.5, z * 1.4, 4, 3);
+      var s = Math.sin(lat * 7 + w * 5) * 0.5 + 0.5;
+      var t = fbm(x * 2.2 + w * 2.5, y * 4 + w * 2, z * 2.2, 5, 9);
+      ramp(o, [vA, vB, vC], 0.12 + 0.55 * t * (0.6 + 0.6 * s));
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Юпитер: пояса, завихрения и Большое красное пятно */
+    var jR = [rgb(0xf4ead2), rgb(0xe4cca3), rgb(0xcb9a66), rgb(0xa2653b), rgb(0xd9b88e)], jRed = rgb(0xc2452b), jCollar = rgb(0xf0dcc0);
+    GEN.jupiter = function (x, y, z, lat, lon, o) {
+      var tur = fbm(x * 3.5, y * 7, z * 3.5, 5, 4) - 0.5;
+      var s = lat * 6.2 + tur * 0.9;
+      var streak = fbm(x * 5, y * 45, z * 5, 3, 8) - 0.5;
+      var v = 0.5 + 0.32 * Math.sin(s * 3.1) + 0.18 * Math.sin(s * 8.4 + 1.7) + streak * 0.35 + tur * 0.25;
+      ramp(o, jR, v);
+      var gdx = (lon - 0.7) / 0.33, gdy = (lat + 0.37) / 0.16, gd = gdx * gdx + gdy * gdy;
+      if (gd < 1.8) {
+        var sw = fbm(x * 9 + gdx * 2, y * 9, z * 9, 4, 12);
+        tint(o, jCollar, sstep(1.0, 1.6, gd) * (1 - sstep(1.6, 1.8, gd)) * 0.5);
+        tint(o, jRed, sstep(1.8, 0.8, gd) * 0.9 * (0.75 + 0.5 * sw));
+      }
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Сатурн: мягкие золотистые полосы */
+    var sR = [rgb(0xf4ead0), rgb(0xe3cf9d), rgb(0xc9ab6e), rgb(0xb0925b)], sPole = rgb(0x8a8f96);
+    GEN.saturn = function (x, y, z, lat, lon, o) {
+      var tur = fbm(x * 3, y * 6, z * 3, 5, 14) - 0.5;
+      var s = lat * 5 + tur * 0.5;
+      var streak = fbm(x * 4, y * 40, z * 4, 3, 18) - 0.5;
+      var v = 0.5 + 0.2 * Math.sin(s * 2.6) + 0.12 * Math.sin(s * 6.1 + 0.8) + streak * 0.18 + tur * 0.12;
+      ramp(o, sR, v);
+      tint(o, sPole, sstep(1.15, 1.5, Math.abs(lat)) * 0.35);
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Уран: почти гладкий бирюзовый шар со слабыми полосами */
+    var uA = rgb(0xb9ecef), uB = rgb(0x86d0d8), uPole = rgb(0xe3fbfb);
+    GEN.uranus = function (x, y, z, lat, lon, o) {
+      var tur = fbm(x * 3, y * 8, z * 3, 4, 22) - 0.5;
+      mix(o, uB, uA, 0.5 + 0.5 * Math.sin(lat * 2.0));
+      tint(o, uPole, sstep(0.9, 1.5, Math.abs(lat)) * 0.5);
+      shade(o, Math.sin(lat * 14 + tur * 2) * 7 + tur * 12);
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Нептун: глубокий синий, светлые перистые облака, тёмное пятно */
+    var nA = rgb(0x2f5fd6), nB = rgb(0x153b9c), nSpot = rgb(0x0a1c6a);
+    GEN.neptune = function (x, y, z, lat, lon, o) {
+      var tur = fbm(x * 3, y * 6, z * 3, 4, 13) - 0.5;
+      mix(o, nB, nA, 0.5 + 0.5 * Math.sin(lat * 6 + tur * 2));
+      var c = fbm(x * 4, y * 20, z * 4, 4, 15);
+      tint(o, WHITE, sstep(0.64, 0.8, c) * 0.7);
+      var dx = (lon - 1.2) / 0.3, dy = (lat + 0.4) / 0.14, d = dx * dx + dy * dy;
+      tint(o, nSpot, sstep(1, 0.3, d) * 0.85);
+      var cx2 = (lon - 1.55) / 0.2, cy2 = (lat + 0.55) / 0.05, cd = cx2 * cx2 + cy2 * cy2;
+      tint(o, WHITE, sstep(1, 0.2, cd) * 0.8);
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Солнце: грануляция и пятна */
+    var sunC = [rgb(0xd9500f), rgb(0xff8c1a), rgb(0xffc847), rgb(0xfff0a8)], spotC = rgb(0x4a1606);
+    GEN.sun = function (x, y, z, lat, lon, o) {
+      var g = fbm(x * 22, y * 22, z * 22, 3, 9), w = fbm(x * 4, y * 4, z * 4, 4, 3);
+      ramp(o, sunC, 0.2 + g * 0.8 + (w - 0.5) * 0.5);
+      var sp = fbm(x * 3.5 + 7, y * 3.5, z * 3.5, 3, 41);
+      tint(o, spotC, sstep(0.66, 0.76, sp) * 0.8 * (1 - sstep(0.5, 0.8, Math.abs(lat))));
+      o.h = 0.5; o.rough = 1;
+    };
+
+    /* Кратеры рисуются поверх цветной карты и карты рельефа */
+    function craters(cx, bx, w, h, n) {
+      for (var i = 0; i < n; i++) {
+        var x = Math.random() * w, y = Math.random() * h, lat = (0.5 - y / h) * Math.PI;
+        var sx = 1 / Math.max(0.3, Math.cos(lat));
+        var r = (1.5 + Math.pow(Math.random(), 3.2) * 34) * (w / 1024);
+        var g = cx.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, 'rgba(20,18,16,0.35)'); g.addColorStop(0.7, 'rgba(20,18,16,0.12)');
+        g.addColorStop(0.88, 'rgba(255,255,255,0.28)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        cx.save(); cx.translate(x, y); cx.scale(sx, 1); cx.fillStyle = g; cx.beginPath(); cx.arc(0, 0, r, 0, 7); cx.fill(); cx.restore();
+        if (bx) {
+          var bg = bx.createRadialGradient(0, 0, 0, 0, 0, r);
+          bg.addColorStop(0, 'rgba(0,0,0,0.75)'); bg.addColorStop(0.7, 'rgba(0,0,0,0.25)');
+          bg.addColorStop(0.88, 'rgba(255,255,255,0.7)'); bg.addColorStop(1, 'rgba(255,255,255,0)');
+          bx.save(); bx.translate(x, y); bx.scale(sx, 1); bx.fillStyle = bg; bx.beginPath(); bx.arc(0, 0, r, 0, 7); bx.fill(); bx.restore();
+        }
+      }
+    }
+
+    /* Очередь: текстуры строятся по кусочкам между кадрами, страница не зависает */
+    var jobs = [], running = false, loadMsg = document.getElementById('loadmsg');
+    var maxAniso = renderer.capabilities.getMaxAnisotropy();
+    function mkCanvasTex(c) { var t = new THREE.CanvasTexture(c); t.anisotropy = maxAniso; return t; }
+    function addJob(job) {
+      jobs.push(job);
+      if (loadMsg) loadMsg.textContent = ' · детальные текстуры загружаются';
+      if (!running) run();
+    }
+    prioritize = function (id) {
+      for (var i = 0; i < jobs.length; i++) {
+        if (jobs[i].id === id) { var j = jobs.splice(i, 1)[0]; jobs.unshift(j); return; }
+      }
+    };
+    function run() {
+      if (!jobs.length) { running = false; if (loadMsg) loadMsg.textContent = ''; return; }
+      running = true;
+      var job = jobs.shift(), w = job.w, h = job.h;
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      var cx = cv.getContext('2d'), img = cx.createImageData(w, h), d = img.data;
+      var bcv = null, bcx = null, bimg = null, bd = null, rcv = null, rcx = null, rimg = null, rd = null;
+      if (job.bump) { bcv = document.createElement('canvas'); bcv.width = w; bcv.height = h; bcx = bcv.getContext('2d'); bimg = bcx.createImageData(w, h); bd = bimg.data; }
+      if (job.rough) { rcv = document.createElement('canvas'); rcv.width = w; rcv.height = h; rcx = rcv.getContext('2d'); rimg = rcx.createImageData(w, h); rd = rimg.data; }
+      var o = { r: 0, g: 0, b: 0, a: 255, h: 0.5, rough: 0.9 }, y = 0;
+      function step() {
+        var t0 = performance.now();
+        while (y < h && performance.now() - t0 < 11) {
+          var lat = (0.5 - (y + 0.5) / h) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+          for (var x = 0; x < w; x++) {
+            var lon = ((x + 0.5) / w - 0.5) * Math.PI * 2;
+            o.a = 255; o.h = 0.5; o.rough = 0.9;
+            job.fn(cl * Math.cos(lon), sl, cl * Math.sin(lon), lat, lon, o);
+            var i = (y * w + x) * 4;
+            d[i] = o.r; d[i + 1] = o.g; d[i + 2] = o.b; d[i + 3] = o.a;
+            if (bd) { var hv = o.h * 255; bd[i] = bd[i + 1] = bd[i + 2] = hv; bd[i + 3] = 255; }
+            if (rd) { var rv = o.rough * 255; rd[i] = rd[i + 1] = rd[i + 2] = rv; rd[i + 3] = 255; }
+          }
+          y++;
+        }
+        if (y < h) { requestAnimationFrame(step); return; }
+        cx.putImageData(img, 0, 0);
+        if (bcx) bcx.putImageData(bimg, 0, 0);
+        if (rcx) rcx.putImageData(rimg, 0, 0);
+        if (job.post) job.post(cx, bcx, w, h);
+        job.done({ map: mkCanvasTex(cv), bump: bcv ? mkCanvasTex(bcv) : null, rough: rcv ? mkCanvasTex(rcv) : null });
+        requestAnimationFrame(run);
+      }
+      requestAnimationFrame(step);
+    }
+
+    var THETA0 = [0, 0.5, 2.1, 4.0, 5.2, 1.0, 3.3, 5.8, 2.6];
+    var items = [], labelsEl = document.getElementById('labels');
+
+    var SPEC = {
+      sun: { fn: GEN.sun, w: 1024, h: 512 },
+      mercury: { fn: GEN.mercury, w: 1024, h: 512, bump: 1, craters: 420, bs: 1.4 },
+      venus: { fn: GEN.venus, w: 1024, h: 512 },
+      earth: { fn: GEN.earth, w: 1024, h: 512, bump: 1, rough: 1, bs: 1.0 },
+      mars: { fn: GEN.mars, w: 1024, h: 512, bump: 1, craters: 90, bs: 1.5 },
+      jupiter: { fn: GEN.jupiter, w: 1024, h: 512 },
+      saturn: { fn: GEN.saturn, w: 1024, h: 512 },
+      uranus: { fn: GEN.uranus, w: 512, h: 256 },
+      neptune: { fn: GEN.neptune, w: 768, h: 384 }
+    };
+    var FLAT = { sun: 0xf5a623, mercury: 0x8d8883, venus: 0xe3c27a, earth: 0x1f5fae, mars: 0xb5523a, jupiter: 0xd2a679, saturn: 0xe0c58f, uranus: 0x8fd6dc, neptune: 0x3a62d6 };
+    var ATM = { earth: [0x4aa8ff, 1.1, 0.55], venus: [0xffd78a, 1.07, 0.5], mars: [0xd88a60, 1.05, 0.25], jupiter: [0xe8c9a0, 1.03, 0.15], saturn: [0xf0dca8, 1.03, 0.15], uranus: [0x9be8f0, 1.07, 0.45], neptune: [0x4a78ff, 1.07, 0.45] };
+    var ORDER = ['sun', 'earth', 'jupiter', 'saturn', 'mars', 'venus', 'mercury', 'uranus', 'neptune'];
+
+    function atmo(radius, hex, k) {
+      return new THREE.Mesh(new THREE.SphereGeometry(radius, 64, 48), new THREE.ShaderMaterial({
+        uniforms: { c: { value: new THREE.Color(hex) }, k: { value: k } },
+        vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform vec3 c; uniform float k; varying vec3 vN; void main(){ float i = pow(max(0.0, 0.68 - dot(vN, vec3(0.0, 0.0, 1.0))), 3.0); gl_FragColor = vec4(c, clamp(i * k, 0.0, 1.0)); }',
+        blending: THREE.AdditiveBlending, side: THREE.BackSide, transparent: true, depthWrite: false
+      }));
+    }
+
+    var specJobs = [];
+    var TEXDIR = 'textures/';
+    var REAL = { sun: 'sun.jpg', mercury: 'mercury.jpg', venus: 'venus_atmosphere.jpg', mars: 'mars.jpg', jupiter: 'jupiter.jpg', saturn: 'saturn.jpg', uranus: 'uranus.jpg', neptune: 'neptune.jpg' };
+    var BUMP_FROM_MAP = { mercury: 0.35, mars: 0.2 };
+    var texLoader = new THREE.TextureLoader();
+    function loadReal(file, ok, fail) {
+      texLoader.load(TEXDIR + file, function (tx) { tx.anisotropy = maxAniso; ok(tx); }, undefined, function () { if (fail) fail(); });
+    }
+
+    BODIES.forEach(function (b, idx) {
+      if (b.ufo) return;
+      var group = new THREE.Group();
+      var mat = b.id === 'sun'
+        ? new THREE.MeshBasicMaterial({ color: FLAT.sun })
+        : new THREE.MeshStandardMaterial({ color: FLAT[b.id], roughness: 0.92, metalness: 0 });
+      var mesh = new THREE.Mesh(new THREE.SphereGeometry(b.r, 96, 64), mat);
+      group.add(mesh);
+      group.rotation.z = b.tilt * Math.PI / 180;
+      var holder = new THREE.Group();
+      holder.add(group);
+      scene.add(holder);
+
+      if (b.id === 'sun') {
+        var gc = document.createElement('canvas'); gc.width = gc.height = 256;
+        var gg = gc.getContext('2d');
+        var grad = gg.createRadialGradient(128, 128, 0, 128, 128, 128);
+        grad.addColorStop(0, 'rgba(255,210,120,0.95)');
+        grad.addColorStop(0.25, 'rgba(255,170,70,0.45)');
+        grad.addColorStop(1, 'rgba(255,140,40,0)');
+        gg.fillStyle = grad; gg.fillRect(0, 0, 256, 256);
+        var gtex = new THREE.CanvasTexture(gc);
+        var sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: gtex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+        sprite.scale.set(46, 46, 1);
+        holder.add(sprite);
+        var sprite2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: gtex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 }));
+        sprite2.scale.set(110, 110, 1);
+        holder.add(sprite2);
+      } else {
+        var pts = [];
+        for (var k = 0; k <= 256; k++) { var ang = k / 256 * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(ang) * b.a, 0, Math.sin(ang) * b.a)); }
+        scene.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x31456f, transparent: true, opacity: 0.55 })));
+      }
+
+      if (ATM[b.id]) {
+        var am = ATM[b.id];
+        group.add(atmo(b.r * am[1], am[0], am[2]));
+      }
+
+      var cloud = null;
+      if (b.id === 'earth') {
+        var cloudMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false });
+        cloud = new THREE.Mesh(new THREE.SphereGeometry(b.r * 1.018, 72, 48), cloudMat);
+        cloud.visible = false;
+        group.add(cloud);
+        var cloudFallback = { id: 'earth-clouds', fn: GEN.clouds, w: 1024, h: 512,
+          done: function (r) { cloudMat.map = r.map; cloudMat.needsUpdate = true; cloud.visible = true; } };
+        specJobs.push(cloudFallback);
+        cloudMat.color.set(0xffffff);
+        loadReal('earth_clouds.jpg', function (tx) {
+          cloudMat.alphaMap = tx; cloudMat.opacity = 0.95; cloudMat.needsUpdate = true; cloud.visible = true; cloudFallback.skip = true;
+        });
+      }
+
+      if (b.id === 'saturn') {
+        var rc = document.createElement('canvas'); rc.width = 1024; rc.height = 2;
+        var rx = rc.getContext('2d'), rimg = rx.createImageData(1024, 2);
+        for (var i = 0; i < 1024; i++) {
+          var t = i / 1023;
+          var a = 0.28 * sstep(0.02, 0.07, t) * (1 - sstep(0.2, 0.24, t));
+          a += 0.92 * sstep(0.2, 0.26, t) * (1 - sstep(0.53, 0.55, t));
+          a += 0.72 * sstep(0.6, 0.62, t) * (1 - sstep(0.92, 0.96, t));
+          a *= 1 - 0.85 * (1 - sstep(0, 0.006, Math.abs(t - 0.845)));
+          a *= 0.68 + 0.32 * noise3(t * 140, 0.5, 0.5, 3);
+          a *= 0.9 + 0.1 * noise3(t * 520, 0.5, 0.5, 5);
+          var shadeK = 0.85 + 0.15 * noise3(t * 90, 0.5, 0.5, 9);
+          var dim = t < 0.2 ? 0.7 : 1;
+          for (var row = 0; row < 2; row++) {
+            var p = (row * 1024 + i) * 4;
+            rimg.data[p] = 232 * shadeK * dim; rimg.data[p + 1] = 212 * shadeK * dim; rimg.data[p + 2] = 172 * shadeK * dim;
+            rimg.data[p + 3] = Math.min(1, a) * 255;
+          }
+        }
+        rx.putImageData(rimg, 0, 0);
+        var inner = b.r * 1.25, outer = b.r * 2.35;
+        var rgeo = new THREE.RingGeometry(inner, outer, 160, 1);
+        var rpos = rgeo.attributes.position, ruv = rgeo.attributes.uv, v3 = new THREE.Vector3();
+        for (var q = 0; q < rpos.count; q++) {
+          v3.fromBufferAttribute(rpos, q);
+          ruv.setXY(q, (v3.length() - inner) / (outer - inner), 0.5);
+        }
+        var rtex = new THREE.CanvasTexture(rc); rtex.anisotropy = maxAniso;
+        var ring = new THREE.Mesh(rgeo, new THREE.MeshStandardMaterial({ map: rtex, side: THREE.DoubleSide, transparent: true, depthWrite: false, roughness: 1, metalness: 0 }));
+        ring.rotation.x = Math.PI / 2;
+        group.add(ring);
+        loadReal('saturn_ring.png', function (tx) { ring.material.map = tx; ring.material.needsUpdate = true; });
+      }
+
+      var s = SPEC[b.id];
+      var realFile = REAL[b.id];
+      var proc = { id: b.id, fn: s.fn, w: s.w, h: s.h, bump: s.bump, rough: s.rough,
+        post: s.craters ? function (cx, bx, w, h) { craters(cx, bx, w, h, s.craters); } : null,
+        done: function (r) {
+          mat.map = r.map; mat.color.set(0xffffff);
+          if (r.bump) { mat.bumpMap = r.bump; mat.bumpScale = s.bs || 1.2; }
+          if (r.rough) { mat.roughnessMap = r.rough; mat.roughness = 1; }
+          mat.needsUpdate = true;
+        } };
+      specJobs.push(proc);
+      if (realFile) {
+        loadReal(realFile, function (tx) {
+          proc.skip = true;
+          mat.map = tx; mat.color.set(0xffffff);
+          if (BUMP_FROM_MAP[b.id]) { mat.bumpMap = tx; mat.bumpScale = BUMP_FROM_MAP[b.id]; }
+          mat.needsUpdate = true;
+        });
+      }
+      if (b.id === 'earth') {
+        loadReal('earth_color.jpg', function (tx) {
+          proc.skip = true;
+          mat.map = tx; mat.color.set(0xffffff); mat.needsUpdate = true;
+          loadReal('earth_rough.jpg', function (r) { mat.roughnessMap = r; mat.roughness = 1; mat.needsUpdate = true; });
+          loadReal('earth_topo.jpg', function (r) { mat.bumpMap = r; mat.bumpScale = 2.2; mat.needsUpdate = true; });
+        });
+      }
+
+      var lbl = document.createElement('button');
+      lbl.type = 'button'; lbl.className = 'lbl'; lbl.textContent = b.name; lbl.setAttribute('data-id', b.id);
+      lbl.addEventListener('click', function () { select(b); });
+      labelsEl.appendChild(lbl);
+
+      items.push({ b: b, holder: holder, group: group, mesh: mesh, lbl: lbl, cloud: cloud,
+        theta: THETA0[idx], w: b.year ? (Math.PI * 2) / (14 * Math.pow(b.year / 88, 0.55)) : 0,
+        pos: new THREE.Vector3() });
+    });
+
+    /* порядок загрузки: сначала Солнце, Земля и гиганты */
+    /* процедурные текстуры нужны только как запасной вариант, если фотографии не загрузятся */
+    setTimeout(function () {
+      ORDER.forEach(function (id) {
+        specJobs.filter(function (j) { return j.id === id && !j.skip; }).forEach(addJob);
+        if (id === 'earth') specJobs.filter(function (j) { return j.id === 'earth-clouds' && !j.skip; }).forEach(addJob);
+      });
+    }, 4000);
+
+    /* Луна */
+    var earth = items.filter(function (i) { return i.b.id === 'earth'; })[0];
+    var moonMat = new THREE.MeshStandardMaterial({ color: 0xb0b0b0, roughness: 1, metalness: 0 });
+    var moon = new THREE.Mesh(new THREE.SphereGeometry(0.4, 48, 32), moonMat);
+    scene.add(moon);
+    loadReal('moon.jpg', function (tx) { moonMat.map = tx; moonMat.bumpMap = tx; moonMat.bumpScale = 0.22; moonMat.color.set(0xffffff); moonMat.needsUpdate = true; },
+      function () {
+        addJob({ id: 'moon', fn: GEN.moon, w: 512, h: 256, bump: 1,
+          post: function (cx, bx, w, h) { craters(cx, bx, w, h, 220); },
+          done: function (r) { moonMat.map = r.map; moonMat.bumpMap = r.bump; moonMat.bumpScale = 1.0; moonMat.color.set(0xffffff); moonMat.needsUpdate = true; } });
+      });
+
+    /* Остальные спутники: размеры и орбиты условные, текстуры нарисованы кодом по внешнему виду */
+    function moonFn(c1, c2, k, dark, seed) {
+      var a = rgb(c1), b2 = rgb(c2), d = dark ? rgb(dark) : null;
+      return function (x, y, z, lat, lon, o) {
+        var n = fbm(x * k, y * k, z * k, 6, seed), m = fbm(x * 1.5 + 4, y * 1.5, z * 1.5, 3, seed + 5);
+        mix(o, a, b2, Math.min(1, n * 1.2));
+        if (d) tint(o, d, sstep(0.5, 0.75, m) * 0.4);
+        o.h = n; o.rough = 1;
+      };
+    }
+    var MOONS = [
+      { n: 'Фобос', par: 'mars', r: 0.17, a: 1.9, sp: 4.2, f: moonFn(0x6a5a50, 0x9a8a7e, 4, 0x3e342e, 3), cr: 60 },
+      { n: 'Деймос', par: 'mars', r: 0.12, a: 2.7, sp: 2.6, f: moonFn(0x7a6c60, 0xa89888, 4, null, 7), cr: 40 },
+      { n: 'Ио', par: 'jupiter', r: 0.46, a: 6.4, sp: 3.4, f: moonFn(0xe8d25a, 0xf4ecaa, 3, 0xc2531c, 11), cr: 0 },
+      { n: 'Европа', par: 'jupiter', r: 0.4, a: 7.9, sp: 2.2, f: moonFn(0xe8dccb, 0xfaf4ea, 5, 0xa8744a, 13), cr: 0 },
+      { n: 'Ганимед', par: 'jupiter', r: 0.64, a: 9.6, sp: 1.3, f: moonFn(0x7c6e60, 0xb4a896, 3.5, 0x4c4238, 17), cr: 70 },
+      { n: 'Каллисто', par: 'jupiter', r: 0.56, a: 11.6, sp: 0.8, f: moonFn(0x4a4038, 0x7a6e62, 4, 0x2c2620, 19), cr: 140 },
+      { n: 'Титан', par: 'saturn', r: 0.62, a: 11.8, sp: 0.9, f: moonFn(0xc58a2c, 0xe8b24c, 1.4, 0x9a6420, 23), cr: 0 },
+      { n: 'Тритон', par: 'neptune', r: 0.46, a: 4.7, sp: -1.0, f: moonFn(0xd8c0b4, 0xf4e6df, 3, 0x9a8078, 29), cr: 20 }
+    ];
+    var moons = MOONS.map(function (m, i) {
+      var mt = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 1, metalness: 0 });
+      var mm = new THREE.Mesh(new THREE.SphereGeometry(m.r, 40, 28), mt);
+      scene.add(mm);
+      var par = items.filter(function (it) { return it.b.id === m.par; })[0];
+      addJob({ id: 'moon-' + i, fn: m.f, w: 512, h: 256, bump: 1,
+        post: m.cr ? function (cx, bx, w, h) { craters(cx, bx, w, h, m.cr); } : null,
+        done: function (r) { mt.map = r.map; mt.bumpMap = r.bump; mt.bumpScale = 0.3; mt.color.set(0xffffff); mt.needsUpdate = true; } });
+      return { m: m, mesh: mm, par: par, ang: i * 1.3 };
+    });
+    var moonAng = 0;
+
+    /* Тарелка Олега: собственная модель, летает вокруг Земли */
+    var oleg = BODIES.filter(function (x) { return x.ufo; })[0];
+    var ufoHolder = new THREE.Group(), ufo = new THREE.Group();
+    var hullMat = new THREE.MeshStandardMaterial({ color: 0xb8c0cf, metalness: 0.45, roughness: 0.32, emissive: 0x0d1422 });
+    var hull = new THREE.Mesh(new THREE.SphereGeometry(1, 56, 28), hullMat);
+    hull.scale.set(1, 0.27, 1);
+    ufo.add(hull);
+    var belt = new THREE.Mesh(new THREE.TorusGeometry(1, 0.075, 12, 80), new THREE.MeshStandardMaterial({ color: 0x6f7a8e, metalness: 0.6, roughness: 0.35 }));
+    belt.rotation.x = Math.PI / 2;
+    ufo.add(belt);
+    var dome = new THREE.Mesh(new THREE.SphereGeometry(0.5, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x7dffc0, transparent: true, opacity: 0.55, emissive: 0x1b8a55, roughness: 0.15, metalness: 0.1 }));
+    dome.position.y = 0.2;
+    ufo.add(dome);
+    var pilot = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 14), new THREE.MeshBasicMaterial({ color: 0x9dff6a }));
+    pilot.position.y = 0.3; pilot.scale.set(0.9, 1.15, 0.9);
+    ufo.add(pilot);
+    var lamps = [], lampCols = [0xff5a5a, 0xffd34d, 0x5affc0, 0x6ab7ff];
+    for (var li = 0; li < 12; li++) {
+      var la = li / 12 * Math.PI * 2;
+      var lamp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 10), new THREE.MeshBasicMaterial({ color: lampCols[li % 4] }));
+      lamp.position.set(Math.cos(la) * 0.93, -0.02, Math.sin(la) * 0.93);
+      ufo.add(lamp); lamps.push(lamp);
+    }
+    var beam = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.7, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0x7dffc0, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    beam.position.y = -0.95;
+    ufo.add(beam);
+    ufo.scale.setScalar(0.6);
+    ufoHolder.add(ufo);
+    scene.add(ufoHolder);
+
+    var olegLbl = document.createElement('button');
+    olegLbl.type = 'button'; olegLbl.className = 'lbl'; olegLbl.textContent = oleg.name; olegLbl.setAttribute('data-id', oleg.id);
+    olegLbl.addEventListener('click', function () { select(oleg); });
+    labelsEl.appendChild(olegLbl);
+
+    var olegAng = 1.2, olegT = 0;
+    items.push({ b: oleg, holder: ufoHolder, group: ufo, mesh: ufo, lbl: olegLbl, cloud: null, theta: 0, w: 0, pos: new THREE.Vector3(),
+      ufoUpdate: function (dt) {
+        if (!paused) { olegAng += dt * timeScale * 2.4; olegT += dt * timeScale; }
+        ufoHolder.position.set(earth.pos.x + Math.cos(olegAng) * 2.5, Math.sin(olegAng * 2.0) * 0.35 + 0.35, earth.pos.z + Math.sin(olegAng) * 2.5);
+        ufo.rotation.z = Math.sin(olegT * 1.7) * 0.12;
+        lamps.forEach(function (l, i) { l.scale.setScalar(0.75 + 0.5 * (0.5 + 0.5 * Math.sin(olegT * 6 - i * 0.9))); });
+        beam.material.opacity = 0.1 + 0.06 * Math.sin(olegT * 3);
+      } });
+
+    var timeScale = 1, paused = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var btnPause = document.getElementById('btnPause'), speed = document.getElementById('speed');
+    btnPause.textContent = paused ? 'Пуск' : 'Пауза';
+    btnPause.addEventListener('click', function () { paused = !paused; btnPause.textContent = paused ? 'Пуск' : 'Пауза'; });
+    speed.addEventListener('input', function () { timeScale = parseFloat(speed.value); });
+
+    var follow = null, fly = null, lastPos = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function goalFor(it) {
+      var p = it.pos;
+      var inward = p.lengthSq() > 0.01 ? p.clone().normalize().negate() : new THREE.Vector3(0, 0, 1);
+      inward.applyAxisAngle(up, 0.6);
+      var dist = it.b.id === 'sun' ? 30 : (it.b.r * 3.3 + 3.5) * it.b.view;
+      return p.clone().addScaledVector(inward, dist).add(new THREE.Vector3(0, dist * 0.28, 0));
+    }
+
+    fly3d = function (b) {
+      var it = items.filter(function (i) { return i.b === b; })[0];
+      follow = null;
+      fly = { t: 0, dur: reduce ? 0.01 : 2.0, fp: camera.position.clone(), ft: controls.target.clone(), it: it };
+    };
+    overview3d = function () {
+      follow = null;
+      fly = { t: 0, dur: reduce ? 0.01 : 2.2, fp: camera.position.clone(), ft: controls.target.clone(), it: null };
+    };
+    function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+    var W = 1, H = 1;
+    function resize() {
+      W = window.innerWidth; H = window.innerHeight;
+      renderer.setSize(W, H, false);
+      camera.aspect = W / H;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    var clock = new THREE.Clock(), v = new THREE.Vector3();
+    function frame() {
+      requestAnimationFrame(frame);
+      var dt = Math.min(clock.getDelta(), 0.05);
+      var prev = follow ? follow.pos.clone() : null;
+
+      items.forEach(function (it) {
+        if (it.ufoUpdate) it.ufoUpdate(dt);
+        if (!paused) {
+          it.theta += dt * timeScale * it.w;
+          it.mesh.rotation.y += dt * timeScale * it.b.spin * 0.6;
+          if (it.cloud) it.cloud.rotation.y += dt * timeScale * 0.25;
+        }
+        if (it.b.a) it.holder.position.set(Math.cos(it.theta) * it.b.a, 0, Math.sin(it.theta) * it.b.a);
+        it.pos.copy(it.holder.position);
+      });
+      if (!paused) moonAng += dt * timeScale * 1.8;
+      moons.forEach(function (mo) {
+        if (!paused) { mo.ang += dt * timeScale * mo.m.sp; mo.mesh.rotation.y += dt * timeScale * 0.3; }
+        mo.mesh.position.set(mo.par.pos.x + Math.cos(mo.ang) * mo.m.a, 0, mo.par.pos.z + Math.sin(mo.ang) * mo.m.a);
+      });
+      moon.position.set(earth.pos.x + Math.cos(moonAng) * 2.8, 0.2, earth.pos.z + Math.sin(moonAng) * 2.8);
+
+      if (follow && prev) {
+        var d = follow.pos.clone().sub(prev);
+        camera.position.add(d);
+        controls.target.copy(follow.pos);
+      }
+      if (fly) {
+        fly.t = Math.min(1, fly.t + dt / fly.dur);
+        var e = ease(fly.t);
+        var gp = fly.it ? goalFor(fly.it) : HOME_POS;
+        var gt = fly.it ? fly.it.pos : HOME_TAR;
+        camera.position.lerpVectors(fly.fp, gp, e);
+        controls.target.lerpVectors(fly.ft, gt, e);
+        if (fly.t >= 1) { follow = fly.it; fly = null; }
+      }
+      controls.update();
+      renderer.render(scene, camera);
+
+      items.forEach(function (it) {
+        v.copy(it.pos); v.y += it.b.r * 1.15;
+        var dist = camera.position.distanceTo(it.pos);
+        v.project(camera);
+        var hide = v.z > 1 || dist < it.b.r * 2.4;
+        it.lbl.style.display = hide ? 'none' : '';
+        if (!hide) it.lbl.style.transform = 'translate(' + ((v.x * 0.5 + 0.5) * W) + 'px,' + ((-v.y * 0.5 + 0.5) * H) + 'px) translate(-50%,-100%)';
+      });
+    }
+    frame();
+  }
+})();
+</script>
+</body>
+</html>
